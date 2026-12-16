@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>PROTOTIPO — Espacio aéreo Tapalpa 3D</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; font-family: Inter, system-ui, sans-serif; color: #171923; background: #cfd8dc; }
+  #escena { position: fixed; inset: 0; touch-action: none; }
+  #aviso { position: fixed; top: 0; left: 0; right: 0; z-index: 5; background: #C53030; color: #fff; text-align: center; font-size: 0.8rem; font-weight: 700; padding: 0.45rem 0.8rem; }
+  .caja { position: fixed; z-index: 4; background: rgba(255,255,255,0.95); border: 1px solid rgba(0,0,0,0.12); border-radius: 10px; padding: 0.8rem 1rem; font-size: 0.8rem; line-height: 1.5; }
+  #controles { top: 2.8rem; left: 0.7rem; width: 215px; }
+  #controles h1 { font-size: 0.95rem; margin-bottom: 0.4rem; }
+  #controles label { display: flex; align-items: center; gap: 0.4rem; cursor: pointer; }
+  #controles input[type=range] { width: 100%; }
+  .botones { display: flex; gap: 0.35rem; margin-top: 0.4rem; flex-wrap: wrap; }
+  button, select { font: inherit; font-size: 0.75rem; border: 1px solid #171923; background: #fff; border-radius: 999px; padding: 0.2rem 0.7rem; cursor: pointer; }
+  .leyenda { margin-top: 0.6rem; border-top: 1px solid rgba(0,0,0,0.1); padding-top: 0.5rem; }
+  .leyenda div { display: flex; align-items: center; gap: 0.4rem; }
+  .leyenda i { width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; }
+  #panel { right: 0.7rem; bottom: 1.4rem; width: 380px; max-height: calc(100% - 4.5rem); overflow: auto; }
+  #panel h2 { font-size: 0.85rem; margin-bottom: 0.3rem; }
+  #panel table { width: 100%; border-collapse: collapse; margin: 0.3rem 0; }
+  #panel td { padding: 0.12rem 0; vertical-align: top; }
+  #panel td:last-child { text-align: right; font-weight: 600; white-space: nowrap; }
+  .margen { font-size: 1.5rem; font-weight: 700; }
+  .peligro { background: #FFF5F5; border: 1px solid #C53030; color: #9B2C2C; border-radius: 8px; padding: 0.4rem 0.6rem; margin: 0.3rem 0; font-weight: 600; }
+  .nota { color: #6B7280; font-size: 0.72rem; }
+  #corte svg { width: 100%; height: auto; display: block; }
+  .etq { font-size: 0.72rem; font-weight: 600; background: rgba(255,255,255,0.9); border: 1px solid rgba(0,0,0,0.25); border-radius: 6px; padding: 0 0.35rem; white-space: nowrap; pointer-events: none; }
+  .etq.despegue { background: #171923; color: #fff; }
+  .etq.sector { background: transparent; border: 0; font-size: 0.85rem; text-shadow: 0 0 4px #fff, 0 0 4px #fff, 0 0 4px #fff; }
+  #cargando { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); z-index: 6; }
+  #credito { position: fixed; right: 0.4rem; bottom: 0.1rem; z-index: 4; font-size: 0.65rem; background: rgba(255,255,255,0.75); padding: 0 0.3rem; }
+  @media (max-width: 720px) {
+    #controles { width: 170px; font-size: 0.72rem; padding: 0.6rem; }
+    .leyenda { display: none; }
+    #panel { left: 0.4rem; right: 0.4rem; width: auto; max-height: 42%; }
+  }
+</style>
+</head>
+<body>
+
+<div id="aviso">PROTOTIPO · Datos de la carta MMGL VAC-2 de 2015, NO VIGENTE · No usar para volar</div>
+<div id="escena"></div>
+<div id="cargando" class="caja">Cargando relieve y mapa…</div>
+
+<div id="controles" class="caja">
+  <h1>Tapalpa 3D</h1>
+  <label><input type="checkbox" id="verSectores" checked> Techos por sector</label>
+  <label><input type="checkbox" id="verZonas" checked> Zonas militares</label>
+  <label><input type="checkbox" id="verEtiquetas" checked> Nombres</label>
+  <div>Relieve ×<span id="exagVal">1.5</span><input type="range" id="exag" min="1" max="3" step="0.1" value="1.5"></div>
+  <div class="botones">
+    <button data-vista="despegues">Despegues</button>
+    <button data-vista="zona">Toda la zona</button>
+    <button data-vista="arriba">Desde arriba</button>
+  </div>
+  <div class="leyenda">
+    <div><i style="background:#805AD5"></i>15,500 ft (4,724 m)</div>
+    <div><i style="background:#2B6CB0"></i>11,500 ft (3,505 m)</div>
+    <div><i style="background:#319795"></i>10,500 ft (3,200 m)</div>
+    <div><i style="background:#38A169"></i>9,500 ft (2,896 m)</div>
+    <div><i style="background:#D69E2E"></i>8,000 ft (2,438 m)</div>
+    <div><i style="background:#E53E3E"></i>Zona militar (del suelo al techo)</div>
+  </div>
+</div>
+
+<div id="panel" class="caja">
+  <h2>¿Hasta dónde puedo subir?</h2>
+  <p>Toca un punto del terreno. Verás el límite ahí y el corte vertical desde el despegue.</p>
+  <div style="margin-top:0.4rem">Corte desde <select id="origen"></select></div>
+  <div id="resultado"></div>
+  <div id="corte"></div>
+</div>
+
+<div id="credito">Mapa © colaboradores de OpenStreetMap · Relieve: Terrain Tiles (AWS) · Carta: AIP México (SENEAM)</div>
+
+<script>
+// Extraído de la carta MMGL VAC-2 (17-SEP-2015). NO VIGENTE.
+window.ZONAS = [{"name": "MMR-106 Etzatlán", "ft": 11000, "poly": [[20.74325, -104.10376], [20.76318, -104.10077], [20.7831, -104.09727], [20.80302, -104.09428], [20.82295, -104.09129], [20.84287, -104.08779], [20.86279, -104.0848], [20.88272, -104.08181], [20.90264, -104.07831], [20.92257, -104.07532], [20.94249, -104.07233], [20.94107, -104.04848], [20.93964, -104.02515], [20.93822, -104.00181], [20.93632, -103.97848], [20.9349, -103.95514], [20.93348, -103.93181], [20.93205, -103.90847], [20.93063, -103.88514], [20.92873, -103.86181], [20.92731, -103.83847], [20.90928, -103.83844], [20.89078, -103.8379], [20.87276, -103.83787], [20.85426, -103.83784], [20.83623, -103.83781], [20.81773, -103.83727], [20.7997, -103.83724], [20.7812, -103.83721], [20.76318, -103.83667], [20.74467, -103.83664], [20.73661, -103.84524], [20.72807, -103.85333], [20.71953, -103.86143], [20.71147, -103.87003], [20.70293, -103.87812], [20.69486, -103.88622], [20.68633, -103.89482], [20.67779, -103.90291], [20.66972, -103.911], [20.66118, -103.9196], [20.64316, -103.91095], [20.62466, -103.9023], [20.60663, -103.89365], [20.5886, -103.88551], [20.5701, -103.87686], [20.55208, -103.86822], [20.53358, -103.85957], [20.51555, -103.85144], [20.49752, -103.8428], [20.47902, -103.83415], [20.46574, -103.83059], [20.45246, -103.82753], [20.43917, -103.82396], [20.42589, -103.82039], [20.41308, -103.81683], [20.3998, -103.81326], [20.38652, -103.8102], [20.37324, -103.80664], [20.35995, -103.80307], [20.34667, -103.79951], [20.3647, -103.82637], [20.38272, -103.85323], [20.40075, -103.88009], [20.41878, -103.90696], [20.43728, -103.93384], [20.4553, -103.96071], [20.47333, -103.98759], [20.49136, -104.01448], [20.50938, -104.04136], [20.52741, -104.06825], [20.54923, -104.07185], [20.57058, -104.07545], [20.5924, -104.07905], [20.61375, -104.08265], [20.63557, -104.08625], [20.65691, -104.08985], [20.67826, -104.09295], [20.70008, -104.09655], [20.72143, -104.10016]]}, {"name": "MMR-106 Tala", "ft": 9500, "poly": [[20.66118, -103.9196], [20.66972, -103.911], [20.67779, -103.90291], [20.68633, -103.89482], [20.69486, -103.88622], [20.70293, -103.87812], [20.71147, -103.87003], [20.71953, -103.86143], [20.72807, -103.85333], [20.73661, -103.84524], [20.74467, -103.83664], [20.76318, -103.83667], [20.7812, -103.83721], [20.7997, -103.83724], [20.81773, -103.83727], [20.83623, -103.83781], [20.85426, -103.83784], [20.87276, -103.83787], [20.89078, -103.8379], [20.90928, -103.83844], [20.92731, -103.83847], [20.90786, -103.81815], [20.88794, -103.79783], [20.86801, -103.77803], [20.84809, -103.75771], [20.82864, -103.7374], [20.80872, -103.7171], [20.78879, -103.69679], [20.76934, -103.67649], [20.74942, -103.6567], [20.72949, -103.6364], [20.71953, -103.64298], [20.70957, -103.64956], [20.69961, -103.65613], [20.68965, -103.66271], [20.67968, -103.66929], [20.66972, -103.67586], [20.65976, -103.68244], [20.64932, -103.68901], [20.63936, -103.69559], [20.6294, -103.70216], [20.61327, -103.68542], [20.59667, -103.66818], [20.58007, -103.65144], [20.56346, -103.6347], [20.54733, -103.61797], [20.53073, -103.60073], [20.51413, -103.584], [20.49752, -103.56727], [20.48139, -103.55055], [20.46479, -103.53332], [20.45293, -103.56015], [20.44107, -103.58647], [20.42921, -103.6133], [20.41735, -103.64012], [20.40549, -103.66644], [20.39363, -103.69326], [20.38225, -103.71957], [20.37039, -103.74639], [20.35853, -103.7732], [20.34667, -103.79951], [20.35995, -103.80307], [20.37324, -103.80664], [20.38652, -103.8102], [20.3998, -103.81326], [20.41308, -103.81683], [20.42589, -103.82039], [20.43917, -103.82396], [20.45246, -103.82753], [20.46574, -103.83059], [20.47902, -103.83415], [20.49752, -103.8428], [20.51555, -103.85144], [20.53358, -103.85957], [20.55208, -103.86822], [20.5701, -103.87686], [20.5886, -103.88551], [20.60663, -103.89365], [20.62466, -103.9023], [20.64316, -103.91095]]}, {"name": "MMR-107", "ft": 11000, "poly": [[20.34667, -103.79951], [20.35853, -103.7732], [20.37039, -103.74639], [20.38225, -103.71957], [20.39363, -103.69326], [20.40549, -103.66644], [20.41735, -103.64012], [20.42921, -103.6133], [20.44107, -103.58647], [20.45293, -103.56015], [20.46479, -103.53332], [20.44344, -103.52469], [20.42162, -103.51607], [20.40028, -103.50745], [20.37893, -103.49933], [20.35711, -103.49071], [20.33576, -103.4821], [20.31441, -103.47348], [20.29259, -103.46486], [20.27125, -103.45625], [20.2499, -103.44764], [20.23662, -103.44257], [20.22333, -103.4375], [20.21005, -103.43244], [20.19677, -103.42687], [20.18349, -103.4218], [20.1702, -103.41674], [20.15692, -103.41168], [20.14364, -103.40661], [20.13035, -103.40104], [20.11707, -103.39598], [20.10711, -103.40964], [20.09715, -103.42278], [20.08719, -103.43593], [20.07722, -103.44908], [20.06679, -103.46273], [20.05683, -103.47587], [20.04686, -103.48902], [20.0369, -103.50216], [20.02647, -103.51581], [20.0165, -103.52895], [20.03785, -103.53402], [20.05967, -103.5396], [20.08102, -103.54467], [20.10284, -103.54975], [20.12419, -103.55482], [20.14601, -103.56041], [20.16736, -103.56548], [20.1887, -103.57056], [20.21052, -103.57614], [20.23187, -103.58122], [20.24326, -103.60299], [20.25512, -103.62476], [20.2665, -103.64654], [20.27789, -103.66831], [20.28927, -103.6906], [20.30066, -103.71237], [20.31204, -103.73415], [20.32343, -103.75594], [20.33529, -103.77772]]}];
+</script>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+// ── Datos de la carta ────────────────────────────────────────────
+const VOR = { lat: 20 + 31/60 + 24/3600, lon: -(103 + 18/60 + 42/3600) };
+const VAR = 8;                       // variación magnética impresa en la carta (8° E)
+const FT = 0.3048;
+// Sectores: altitud (ft), radiales magnéticos [desde, hasta], distancia al VOR en NM [desde, hasta]
+const SECTORES = [
+  { ft: 15500, color: 0x805AD5, r: [185, 210], d: [40, 50] },
+  { ft: 11500, color: 0x2B6CB0, r: [230, 320], d: [30, 50] },
+  { ft: 11500, color: 0x2B6CB0, r: [210, 230], d: [20, 50] },
+  { ft: 11500, color: 0x2B6CB0, r: [185, 210], d: [20, 40] },
+  { ft: 11500, color: 0x2B6CB0, r: [160, 185], d: [20, 50] },
+  { ft: 10500, color: 0x319795, r: [180, 230], d: [8, 20] },
+  { ft: 10500, color: 0x319795, r: [160, 180], d: [15, 20] },
+  { ft:  9500, color: 0x38A169, r: [230, 320], d: [20, 30] },
+  { ft:  8000, color: 0xD69E2E, r: [230, 320], d: [10, 20] },
+];
+const DESPEGUES = [
+  { n: 'Las Antenas',   lat: 19.93942, lon: -103.65272, m: 2208 },
+  { n: 'Gravedad Cero', lat: 19.9422,  lon: -103.654,   m: 2212 },
+  { n: 'La Ceja',       lat: 19.93559, lon: -103.65375, m: 2180 },
+];
+const ATERRIZAJES = [ { n: 'El Arbolito (Piano)', lat: 19.95618, lon: -103.61451 } ];
+const POBLADOS = [
+  ['Tapalpa', 19.945, -103.760], ['Sayula', 19.883, -103.600], ['Zacoalco', 20.228, -103.569],
+  ['Atemajac', 20.140, -103.726], ['Amacueca', 20.010, -103.601], ['Techaluta', 20.076, -103.550],
+];
+
+// ── Proyección (teselas Web Mercator → metros) ───────────────────
+const Z = 11;
+const tx = lon => (lon + 180) / 360 * 2 ** Z;
+const ty = lat => (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * 2 ** Z;
+const X0 = Math.floor(tx(-104.02)), X1 = Math.floor(tx(-103.40));
+const Y0 = Math.floor(ty(20.34)),   Y1 = Math.floor(ty(19.78));
+const NX = X1 - X0 + 1, NY = Y1 - Y0 + 1;
+const LAT_C = 20.06;
+const M_TESELA = 40075016.686 * Math.cos(LAT_C * Math.PI / 180) / 2 ** Z;
+const ANCHO = NX * M_TESELA, LARGO = NY * M_TESELA;
+const UNIDAD = 1000;                 // 1 unidad de escena = 1 km
+const aEscena = (lat, lon) => ({
+  x: (tx(lon) - (X0 + NX / 2)) * M_TESELA / UNIDAD,
+  z: (ty(lat) - (Y0 + NY / 2)) * M_TESELA / UNIDAD,
+});
+const aLatLon = (x, z) => {
+  const X = x * UNIDAD / M_TESELA + X0 + NX / 2, Y = z * UNIDAD / M_TESELA + Y0 + NY / 2;
+  return { lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * Y / 2 ** Z))) * 180 / Math.PI, lon: X / 2 ** Z * 360 - 180 };
+};
+
+// distancia (NM) y radial magnético desde el VOR
+function polarVOR(lat, lon) {
+  const dN = (lat - VOR.lat) * 60, dE = (lon - VOR.lon) * 60 * Math.cos((lat + VOR.lat) / 2 * Math.PI / 180);
+  return { d: Math.hypot(dN, dE), r: (Math.atan2(dE, dN) * 180 / Math.PI - VAR + 720) % 360 };
+}
+function desdeVOR(d, r) {
+  const a = (r + VAR) * Math.PI / 180;
+  const lat = VOR.lat + d * Math.cos(a) / 60;
+  return { lat, lon: VOR.lon + d * Math.sin(a) / 60 / Math.cos((lat + VOR.lat) / 2 * Math.PI / 180) };
+}
+function sectorEn(lat, lon) {
+  const p = polarVOR(lat, lon);
+  return SECTORES.find(s => p.d > s.d[0] && p.d <= s.d[1] && p.r >= s.r[0] && p.r < s.r[1]) || null;
+}
+function dentro(lat, lon, poly) {
+  let si = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [ay, ax] = poly[i], [by, bx] = poly[j];
+    if ((ay > lat) !== (by > lat) && lon < (bx - ax) * (lat - ay) / (by - ay) + ax) si = !si;
+  }
+  return si;
+}
+const zonaEn = (lat, lon) => window.ZONAS.find(z => dentro(lat, lon, z.poly)) || null;
+
+// ── Escena ───────────────────────────────────────────────────────
+const cont = document.getElementById('escena');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.localClippingEnabled = true;
+cont.appendChild(renderer.domElement);
+const rotulos = new CSS2DRenderer();
+rotulos.domElement.style.cssText = 'position:absolute;inset:0;pointer-events:none';
+cont.appendChild(rotulos.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xcfd8dc);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 2000);
+const controles = new OrbitControls(camera, renderer.domElement);
+controles.maxPolarAngle = Math.PI * 0.49;
+controles.screenSpacePanning = false;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.1));
+const sol = new THREE.DirectionalLight(0xffffff, 2.1);
+sol.position.set(-1, 0.55, -0.5);
+scene.add(sol);
+
+// Todo lo aéreo se recorta al borde del relieve
+const W = ANCHO / UNIDAD / 2, L = LARGO / UNIDAD / 2;
+const recorte = [
+  new THREE.Plane(new THREE.Vector3( 1, 0, 0), W), new THREE.Plane(new THREE.Vector3(-1, 0, 0), W),
+  new THREE.Plane(new THREE.Vector3( 0, 0, 1), L), new THREE.Plane(new THREE.Vector3( 0, 0,-1), L),
+];
+
+// El grupo "mundo" usa y = altitud real en km; la exageración es su escala vertical
+const mundo = new THREE.Group(), gSectores = new THREE.Group(), gZonas = new THREE.Group(), gNombres = new THREE.Group(), gCorte = new THREE.Group();
+mundo.add(gSectores, gZonas, gNombres, gCorte);
+scene.add(mundo);
+
+// ── Relieve y textura ────────────────────────────────────────────
+const imagen = url => new Promise((ok, mal) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = () => mal(new Error(url)); i.src = url; });
+let elev, EW, EH, terreno;
+
+async function cargarTerreno() {
+  const cE = document.createElement('canvas'); cE.width = NX * 256; cE.height = NY * 256;
+  const gE = cE.getContext('2d', { willReadFrequently: true });
+  const cM = document.createElement('canvas'); cM.width = NX * 512; cM.height = NY * 512;
+  const gM = cM.getContext('2d');
+  gM.fillStyle = '#d9d4c7'; gM.fillRect(0, 0, cM.width, cM.height);
+  const tareas = [];
+  for (let i = 0; i < NX; i++) for (let j = 0; j < NY; j++) {
+    tareas.push(imagen(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${Z}/${X0+i}/${Y0+j}.png`).then(im => gE.drawImage(im, i*256, j*256)));
+    for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) {
+      tareas.push(imagen(`https://tile.openstreetmap.org/${Z+1}/${(X0+i)*2+a}/${(Y0+j)*2+b}.png`)
+        .then(im => gM.drawImage(im, i*512 + a*256, j*512 + b*256))
+        .catch(() => {}));            // si falta una tesela del mapa, queda el color base
+    }
+  }
+  await Promise.all(tareas);
+
+  EW = cE.width; EH = cE.height;
+  const px = gE.getImageData(0, 0, EW, EH).data;
+  elev = new Float32Array(EW * EH);
+  for (let k = 0; k < EW * EH; k++) elev[k] = px[k*4] * 256 + px[k*4+1] + px[k*4+2] / 256 - 32768;
+
+  const seg = 640;
+  const geo = new THREE.PlaneGeometry(ANCHO / UNIDAD, LARGO / UNIDAD, seg, seg);
+  geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position;
+  for (let k = 0; k < pos.count; k++) pos.setY(k, alturaM(pos.getX(k), pos.getZ(k)) / 1000);
+  geo.computeVertexNormals();
+  const tex = new THREE.CanvasTexture(cM);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  terreno = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: tex }));
+  mundo.add(terreno);
+}
+
+// elevación en metros (interpolada) en coordenadas de escena
+function alturaM(x, z) {
+  const u = Math.min(Math.max((x / (ANCHO / UNIDAD) + 0.5) * (EW - 1), 0), EW - 1.001);
+  const v = Math.min(Math.max((z / (LARGO / UNIDAD) + 0.5) * (EH - 1), 0), EH - 1.001);
+  const i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j, k = j * EW + i;
+  return (elev[k] * (1-fu) + elev[k+1] * fu) * (1-fv) + (elev[k+EW] * (1-fu) + elev[k+EW+1] * fu) * fv;
+}
+
+// ── Volúmenes ────────────────────────────────────────────────────
+const material = (color, opacity) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false, clippingPlanes: recorte });
+const linea = (puntos, color) => new THREE.Line(new THREE.BufferGeometry().setFromPoints(puntos), new THREE.LineBasicMaterial({ color, clippingPlanes: recorte }));
+function malla(vertices, indices, mat) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  g.setIndex(indices);
+  return new THREE.Mesh(g, mat);
+}
+const punto = (d, r, y) => { const q = desdeVOR(d, r), p = aEscena(q.lat, q.lon); return new THREE.Vector3(p.x, y, p.z); };
+
+function crearSectores() {
+  for (const s of SECTORES) {
+    const y = s.ft * FT / 1000;
+    const nr = Math.ceil((s.r[1] - s.r[0]) / 2), nd = 6;
+    const v = [], idx = [];
+    for (let i = 0; i <= nr; i++) for (let j = 0; j <= nd; j++) {
+      const p = punto(s.d[0] + (s.d[1] - s.d[0]) * j / nd, s.r[0] + (s.r[1] - s.r[0]) * i / nr, y);
+      v.push(p.x, p.y, p.z);
+    }
+    for (let i = 0; i < nr; i++) for (let j = 0; j < nd; j++) {
+      const a = i * (nd+1) + j, b = a + nd + 1;
+      idx.push(a, b, a+1, b, b+1, a+1);
+    }
+    gSectores.add(malla(v, idx, material(s.color, 0.22)));
+
+    // contorno y rayado vertical, para que se lea la altura
+    const borde = [];
+    for (let i = 0; i <= nr; i++) borde.push([s.d[0], s.r[0] + (s.r[1]-s.r[0]) * i / nr]);
+    for (let j = 1; j <= 20; j++) borde.push([s.d[0] + (s.d[1]-s.d[0]) * j / 20, s.r[1]]);
+    for (let i = nr - 1; i >= 0; i--) borde.push([s.d[1], s.r[0] + (s.r[1]-s.r[0]) * i / nr]);
+    for (let j = 19; j >= 0; j--) borde.push([s.d[0] + (s.d[1]-s.d[0]) * j / 20, s.r[0]]);
+    const arriba = borde.map(([d, r]) => punto(d, r, y));
+    gSectores.add(linea(arriba, s.color));
+    for (const p of arriba) gSectores.add(linea([p, new THREE.Vector3(p.x, p.y - 0.25, p.z)], s.color));
+  }
+  // El escalón de 40 NM (11,500 ↔ 15,500): pared desde el suelo
+  const v = [], idx = [], n = 60, abajo = [], alto = [];
+  for (let i = 0; i <= n; i++) {
+    const p = punto(40, 185 + 25 * i / n, 0), suelo = alturaM(p.x, p.z) / 1000, techo = 11500 * FT / 1000;
+    v.push(p.x, suelo, p.z, p.x, techo, p.z);
+    abajo.push(new THREE.Vector3(p.x, suelo + 0.02, p.z)); alto.push(new THREE.Vector3(p.x, techo, p.z));
+    if (i < n) { const a = i*2; idx.push(a, a+1, a+2, a+1, a+3, a+2); }
+  }
+  gSectores.add(malla(v, idx, material(0x805AD5, 0.10)), linea(abajo, 0x553C9A), linea(alto, 0x553C9A));
+}
+
+function crearZonas() {
+  for (const z of window.ZONAS) {
+    const y = z.ft * FT / 1000;
+    const pts = z.poly.map(([la, lo]) => aEscena(la, lo));
+    const v = [], idx = [];
+    pts.forEach(p => v.push(p.x, 0, p.z, p.x, y, p.z));
+    pts.forEach((p, i) => { const a = i*2, b = ((i+1) % pts.length) * 2; idx.push(a, a+1, b, a+1, b+1, b); });
+    gZonas.add(malla(v, idx, material(0xE53E3E, 0.28)));
+    const caras = THREE.ShapeUtils.triangulateShape(pts.map(p => new THREE.Vector2(p.x, p.z)), []);
+    gZonas.add(malla(pts.flatMap(p => [p.x, y, p.z]), caras.flat(), material(0xE53E3E, 0.20)));
+    const cierre = [...pts, pts[0]];
+    gZonas.add(linea(cierre.map(p => new THREE.Vector3(p.x, y, p.z)), 0xC53030));
+    gZonas.add(linea(cierre.map(p => new THREE.Vector3(p.x, alturaM(p.x, p.z)/1000 + 0.03, p.z)), 0xC53030));
+  }
+}
+
+// ── Nombres ──────────────────────────────────────────────────────
+const etiquetas = [];
+function etiqueta(texto, clase, x, y, z, grupo = gNombres) {
+  const el = document.createElement('div');
+  el.className = 'etq ' + clase; el.textContent = texto;
+  const o = new CSS2DObject(el); o.position.set(x, y, z); grupo.add(o); etiquetas.push(o);
+  return o;
+}
+function crearNombres() {
+  DESPEGUES.forEach((d, i) => {
+    const p = aEscena(d.lat, d.lon), y = alturaM(p.x, p.z) / 1000, top = y + 0.5;
+    gNombres.add(linea([new THREE.Vector3(p.x, y, p.z), new THREE.Vector3(p.x, top, p.z)], 0x171923));
+    etiqueta(d.n, 'despegue', p.x, top, p.z).element.style.marginTop = `${-i * 20}px`;
+  });
+  for (const a of ATERRIZAJES) { const p = aEscena(a.lat, a.lon); etiqueta('⬇ ' + a.n, '', p.x, alturaM(p.x, p.z)/1000 + 0.15, p.z); }
+  for (const [n, la, lo] of POBLADOS) { const p = aEscena(la, lo); etiqueta(n, '', p.x, alturaM(p.x, p.z)/1000 + 0.1, p.z); }
+  for (const [t, d, r, ft, g] of [['15,500 ft', 44, 197, 15500, gSectores], ['11,500 ft', 34, 200, 11500, gSectores], ['11,500 ft', 35, 222, 11500, gSectores], ['10,500 ft', 16, 212, 10500, gSectores]]) {
+    const p = punto(d, r, ft * FT / 1000);
+    if (Math.abs(p.x) < W && Math.abs(p.z) < L) etiqueta(t, 'sector', p.x, p.y, p.z, g);
+  }
+  const m = aEscena(20.19, -103.50); etiqueta('MMR-107 · hasta 11,000 ft', 'sector', m.x, 11000*FT/1000, m.z, gZonas);
+}
+
+// ── Cámara ───────────────────────────────────────────────────────
+let exag = 1.5;
+function vista(nombre) {
+  const d = aEscena(DESPEGUES[0].lat, DESPEGUES[0].lon);
+  const mira = (x, alt, z, px, py, pz) => { controles.target.set(x, alt * exag, z); camera.position.set(x + px, alt * exag + py, z + pz); controles.update(); };
+  if (nombre === 'despegues') mira(d.x, 2.4, d.z, 14, 7, 10);
+  else if (nombre === 'arriba') mira(0, 2, 0, 0, 105, 0.1);
+  else mira(0, 2, 4, 22, 45, 62);
+}
+
+// ── Consulta de un punto y corte vertical ────────────────────────
+const miles = n => Math.round(n).toLocaleString('es-MX');
+let elegido = null;
+
+function limiteEn(lat, lon) {
+  const s = sectorEn(lat, lon), z = zonaEn(lat, lon);
+  return { s, mmr: z, techo: s ? s.ft * FT : null };
+}
+
+function consultar(x, z) {
+  elegido = { x, z };
+  const { lat, lon } = aLatLon(x, z), suelo = alturaM(x, z), { s, mmr, techo } = limiteEn(lat, lon), p = polarVOR(lat, lon);
+  const o = DESPEGUES[document.getElementById('origen').value], po = aEscena(o.lat, o.lon);
+  const dist = Math.hypot(x - po.x, z - po.z);
+  let h = '';
+  if (mmr) h += `<div class="peligro">Zona militar ${mmr.name}: del suelo a ${miles(mmr.ft)} ft (${miles(mmr.ft*FT)} m). No entrar.</div>`;
+  if (mmr && suelo < mmr.ft * FT) h += `<div class="margen" style="color:#C53030">No volar aquí</div>`;
+  else if (s) {
+    const margen = techo - suelo;
+    h += `<div class="margen">${miles(margen)} m</div><div>de margen sobre el terreno en este punto</div>`;
+  } else h += `<div class="peligro">Fuera de los sectores de la carta: sin dato.</div>`;
+  h += `<table>
+    <tr><td>Techo del sector</td><td>${s ? miles(s.ft) + ' ft · ' + miles(techo) + ' m' : '—'}</td></tr>
+    <tr><td>Terreno</td><td>${miles(suelo)} m</td></tr>
+    <tr><td>Desde ${o.n}</td><td>${dist.toFixed(1)} km</td></tr>
+    <tr><td>Del VOR de Guadalajara</td><td>${p.d.toFixed(1)} NM · radial ${Math.round(p.r)}°</td></tr>
+    <tr><td>Coordenadas</td><td>${lat.toFixed(4)}, ${lon.toFixed(4)}</td></tr></table>`;
+  document.getElementById('resultado').innerHTML = h;
+  dibujarCorte(po, { x, z });
+}
+
+function dibujarCorte(a, b) {
+  const N = 300, largo = Math.hypot(b.x - a.x, b.z - a.z);
+  gCorte.clear();
+  if (largo < 0.05) { document.getElementById('corte').innerHTML = ''; return; }
+  const m = [];
+  for (let i = 0; i <= N; i++) {
+    const t = i / N, x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t, { lat, lon } = aLatLon(x, z);
+    m.push({ t, x, z, suelo: alturaM(x, z), ...limiteEn(lat, lon) });
+  }
+  gCorte.add(linea(m.map(q => new THREE.Vector3(q.x, q.suelo/1000 + 0.06, q.z)), 0x000000));
+  gCorte.add(malla([b.x - 0.08, m[N].suelo/1000, b.z, b.x + 0.08, m[N].suelo/1000, b.z, b.x, m[N].suelo/1000 + 0.6, b.z], [0,1,2], material(0x000000, 1)));
+
+  const ymin = Math.floor((Math.min(...m.map(q => q.suelo)) - 200) / 500) * 500;
+  const ymax = Math.ceil((Math.max(...m.map(q => Math.max(q.suelo, q.techo || 0))) + 300) / 500) * 500;
+  const AN = 360, AL = 170, IZ = 34, DE = 4, SU = 6, IN = 18;
+  const X = t => IZ + t * (AN - IZ - DE), Y = v => SU + (ymax - v) / (ymax - ymin) * (AL - SU - IN);
+  let svg = `<svg viewBox="0 0 ${AN} ${AL}" role="img" aria-label="Corte vertical del terreno y los límites">`;
+  const paso = (ymax - ymin) > 2500 ? 1000 : 500;
+  for (let v = ymin; v <= ymax; v += paso) svg += `<line x1="${IZ}" x2="${AN-DE}" y1="${Y(v)}" y2="${Y(v)}" stroke="#E2E8F0"/><text x="${IZ-3}" y="${Y(v)+3}" font-size="9" text-anchor="end" fill="#6B7280">${v}</text>`;
+  // zonas militares
+  for (let i = 0; i < N; i++) if (m[i].mmr) {
+    const techoZ = Math.max(Y(m[i].mmr.ft * FT), SU);
+    svg += `<rect x="${X(m[i].t)}" y="${techoZ}" width="${X(m[i+1].t)-X(m[i].t)+0.3}" height="${Math.max(AL-IN-techoZ, 0)}" fill="#E53E3E" opacity="0.3"/>`;
+  }
+  svg += `<path d="M${X(0)},${AL-IN} ${m.map(q => `L${X(q.t)},${Y(q.suelo)}`).join(' ')} L${X(1)},${AL-IN} Z" fill="#A0AEC0"/>`;
+  // techos, por tramos
+  for (let i = 0; i < N; i++) {
+    const q = m[i], r = m[i+1];
+    if (!q.s || !r.s) continue;
+    const color = '#' + q.s.color.toString(16).padStart(6, '0');
+    svg += `<line x1="${X(q.t)}" y1="${Y(q.techo)}" x2="${X(r.t)}" y2="${Y(q.techo)}" stroke="${color}" stroke-width="3"/>`;
+    if (r.techo !== q.techo) svg += `<line x1="${X(r.t)}" y1="${Y(q.techo)}" x2="${X(r.t)}" y2="${Y(r.techo)}" stroke="#4A5568" stroke-dasharray="3 2"/>`;
+  }
+  svg += `<text x="${IZ}" y="${AL-5}" font-size="9" fill="#6B7280">Despegue</text><text x="${AN-DE}" y="${AL-5}" font-size="9" text-anchor="end" fill="#6B7280">${largo.toFixed(1)} km</text></svg>`;
+  document.getElementById('corte').innerHTML = svg + '<p class="nota">Altitudes en metros sobre el nivel del mar. Línea de color: techo del sector. Rojo: zona militar.</p>';
+}
+
+// ── Controles ────────────────────────────────────────────────────
+const sel = document.getElementById('origen');
+DESPEGUES.forEach((d, i) => sel.add(new Option(d.n, i)));
+sel.onchange = () => elegido && consultar(elegido.x, elegido.z);
+const verNombres = () => etiquetas.forEach(o => {
+  const si = document.getElementById('verEtiquetas').checked;
+  o.visible = si && (o.parent === gNombres || o.parent.visible);
+});
+document.getElementById('verSectores').onchange = e => { gSectores.visible = e.target.checked; verNombres(); };
+document.getElementById('verZonas').onchange = e => { gZonas.visible = e.target.checked; verNombres(); };
+document.getElementById('verEtiquetas').onchange = verNombres;
+document.getElementById('exag').oninput = e => { exag = +e.target.value; mundo.scale.y = exag; document.getElementById('exagVal').textContent = exag.toFixed(1); };
+document.querySelectorAll('[data-vista]').forEach(b => b.onclick = () => vista(b.dataset.vista));
+
+const rayo = new THREE.Raycaster();
+let abajo = null;
+renderer.domElement.addEventListener('pointerdown', e => abajo = { x: e.clientX, y: e.clientY });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!abajo || !terreno || Math.hypot(e.clientX - abajo.x, e.clientY - abajo.y) > 6) return;   // fue un arrastre
+  const r = renderer.domElement.getBoundingClientRect();
+  rayo.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), camera);
+  const hit = rayo.intersectObject(terreno)[0];
+  if (hit) consultar(hit.point.x, hit.point.z);
+});
+
+function ajustar() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h); rotulos.setSize(w, h);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener('resize', ajustar);
+ajustar();
+
+try {
+  await cargarTerreno();
+  mundo.scale.y = exag;
+  crearSectores(); crearZonas(); crearNombres();
+  vista('zona');
+  document.getElementById('cargando').remove();
+  renderer.setAnimationLoop(() => { controles.update(); renderer.render(scene, camera); rotulos.render(scene, camera); });
+  // para pruebas
+  window.proto = { consultar, aEscena, alturaM, sectorEn, zonaEn, polarVOR, vista, DESPEGUES };
+} catch (err) {
+  console.error(err);
+  document.getElementById('cargando').textContent = 'No se pudo cargar el relieve. Revisa tu conexión a internet y recarga.';
+}
+</script>
+</body>
+</html>
