@@ -1010,21 +1010,41 @@ function svgPerfil(v, AN) {
   const AL = 200, IZ = 40, DE = 10, SU = 8, IN = 18;
   const paso = Math.max(1, Math.ceil(v.pts.length / 900)), q = v.pts.filter((_, i) => i % paso === 0 || i === v.pts.length - 1);
   const pisos = q.map(p => { const s = polarVOR(p.lat, p.lon).d > RADIO_SUELO && sectorEn(p.lat, p.lon); return s ? { m: s.ft * FT, color: hex(s.color) } : null; });
+  // zonas que empiezan en el suelo: una franja por cada tramo en que el vuelo pasa sobre ellas
+  const franjas = [], abiertas = new Map();
+  q.forEach((p, i) => {
+    const hay = window.ZONAS.filter(z => dentro(p.lat, p.lon, z.poly)).map(z => ({ n: z.name + (z.cuando === 'notam' ? ' (NOTAM)' : z.cuando === 'horario' ? ' (horario)' : ''), tope: z.ft > 60000 ? Infinity : z.ft * FT, color: '#E53E3E' }));
+    if (restringidaEn(p.lat, p.lon)) hay.push({ n: 'Restringida del aeropuerto', tope: Infinity, color: '#E53E3E' });
+    if (polarVOR(p.lat, p.lon).d <= RADIO_SUELO) hay.push({ n: 'Control desde el suelo', tope: Infinity, color: '#805AD5' });
+    for (const h of hay) {
+      let f = abiertas.get(h.n);
+      if (!f || f.b < i - 1) { f = { ...h, a: i, b: i }; abiertas.set(h.n, f); franjas.push(f); }
+      f.b = i;
+    }
+  });
   const ymin = Math.floor((Math.min(...q.map(p => p.suelo ?? p.alt)) - 100) / 500) * 500;
-  const ymax = Math.ceil((Math.max(v.alto.alt, ...pisos.map(p => p ? p.m : 0)) + 200) / 500) * 500;
+  const ymax = Math.ceil((Math.max(v.alto.alt, ...pisos.map(p => p ? p.m : 0), ...franjas.map(f => Number.isFinite(f.tope) ? f.tope : 0)) + 200) / 500) * 500;
   const t0 = v.ini.t, T = v.fin.t - t0;
   const X = t => IZ + (t - t0) / T * (AN - IZ - DE), Y = m => SU + (ymax - m) / (ymax - ymin) * (AL - SU - IN);
   let svg = `<svg viewBox="0 0 ${AN} ${AL}" role="img" aria-label="Perfil de altitud del vuelo">`;
   const esc = ymax - ymin > 2500 ? 1000 : 500;
   for (let m = ymin; m <= ymax; m += esc) svg += `<line x1="${IZ}" x2="${AN - DE}" y1="${Y(m)}" y2="${Y(m)}" stroke="#E2E8F0"/><text x="${IZ - 4}" y="${Y(m) + 3}" font-size="10" text-anchor="end" fill="#6B7280">${miles(m)}</text>`;
+  for (const f of franjas) {
+    f.x = X(q[f.a].t); f.w = Math.max(X(q[Math.min(f.b + 1, q.length - 1)].t) - f.x, 2); f.y = Y(Math.min(f.tope, ymax));
+    svg += `<rect x="${f.x.toFixed(1)}" y="${f.y.toFixed(1)}" width="${f.w.toFixed(1)}" height="${Math.max(AL - IN - f.y, 0).toFixed(1)}" fill="${f.color}" fill-opacity="0.25" stroke="${f.color}" stroke-width="1"/>`;
+  }
   svg += `<path d="M${X(t0)},${AL - IN} ${q.map(p => `L${X(p.t).toFixed(1)},${Y(p.suelo ?? ymin).toFixed(1)}`).join(' ')} L${X(v.fin.t)},${AL - IN} Z" fill="#A0AEC0"/>`;
   for (let i = 0; i < q.length - 1; i++) if (pisos[i] && pisos[i + 1])
     svg += `<line x1="${X(q[i].t).toFixed(1)}" x2="${X(q[i + 1].t).toFixed(1)}" y1="${Y(pisos[i].m)}" y2="${Y(pisos[i].m)}" stroke="${pisos[i].color}" stroke-width="3"/>`;
   for (let i = 0; i < q.length - 1; i++) {
-    const a = q[i], b = q[i + 1], arriba = pisos[i] && a.alt > pisos[i].m;
+    const a = q[i], b = q[i + 1], arriba = (pisos[i] && a.alt > pisos[i].m) || franjas.some(f => i >= f.a && i <= f.b && a.alt < f.tope);
     svg += `<line x1="${X(a.t).toFixed(1)}" y1="${Y(a.alt).toFixed(1)}" x2="${X(b.t).toFixed(1)}" y2="${Y(b.alt).toFixed(1)}" stroke="${arriba ? '#E53E3E' : '#171923'}" stroke-width="2" stroke-linecap="round"/>`;
   }
   for (let i = 0; i <= 4; i++) { const t = t0 + T * i / 4; svg += `<text x="${X(t)}" y="${AL - 4}" font-size="10" fill="#6B7280" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}">${fHora(t)}</text>`; }
+  franjas.forEach((f, k) => {
+    const x = Math.min(Math.max(f.x + f.w / 2, IZ + 60), AN - DE - 60);
+    svg += `<text x="${x.toFixed(1)}" y="${(f.y + 11 + (k % 3) * 11).toFixed(1)}" font-size="10" font-weight="700" text-anchor="middle" fill="${f.color === '#805AD5' ? '#553C9A' : '#9B2C2C'}" stroke="#fff" stroke-width="3" paint-order="stroke">${f.n}</text>`;
+  });
   svg += `<line class="guia" y1="${SU}" y2="${AL - IN}" stroke="#F5C518" stroke-width="2" visibility="hidden"/></svg>`;
   return { svg, X, AN, IZ, DE };
 }
@@ -1097,7 +1117,7 @@ function mostrarReporte() {
   $('vResumen').innerHTML = filasResumen(v);
   $('vEspacio').innerHTML = htmlEspacio(v);
   $('vAscensos').innerHTML = htmlAscensos(v);
-  $('vLectura').textContent = 'Negro: tu altitud (rojo: arriba del piso de la clase D). Color: piso de la clase D. Pasa el cursor sobre la gráfica.';
+  $('vLectura').textContent = 'Negro: tu altitud (rojo: arriba del piso de la clase D o dentro de una zona). Líneas de color: piso de la clase D. Franjas rojas: zonas que empiezan en el suelo. Pasa el cursor sobre la gráfica.';
   graficarVuelo();
 }
 
@@ -1144,7 +1164,7 @@ async function imprimirVuelo() {
   camera.position.copy(antes); controles.target.copy(mira); desplazar(); controles.update();
   $('impresion').innerHTML = `<h1>Reporte de vuelo</h1><h2>${limpio($('vTitulo').textContent)}</h2><p>${limpio($('vDatos').textContent)}</p>` +
     `<img alt="Trayectoria del vuelo sobre el mapa" src="${foto}"><h3>Resumen</h3><table>${filasResumen(vuelo)}</table>` +
-    `<h3>Perfil de altitud (m)</h3>${svgPerfil(vuelo, 700).svg}<h3>Mejores ascensos</h3>${htmlAscensos(vuelo)}<h3>Espacio aéreo</h3>${htmlEspacio(vuelo)}` +
+    `<h3>Perfil de altitud (m)</h3>${svgPerfil(vuelo, 700).svg}<p class="nota">Franjas rojas: zonas que empiezan en el suelo.</p><h3>Mejores ascensos</h3>${htmlAscensos(vuelo)}<h3>Espacio aéreo</h3>${htmlEspacio(vuelo)}` +
     '<p class="nota">PROTOTIPO de la Asociación de Vuelo Libre de Jalisco. No es un documento oficial. Mapa © colaboradores de OpenStreetMap.</p>';
   await $('impresion').querySelector('img').decode().catch(() => {});
   print();
