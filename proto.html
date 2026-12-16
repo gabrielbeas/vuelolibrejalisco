@@ -65,6 +65,36 @@
     .plan-cuerpo { grid-template-columns: 1fr; }
     #perfil { order: -1; }
   }
+  #vuelo { display: none; left: 245px; right: 0.7rem; bottom: 1.4rem; max-height: 55%; overflow: auto; }
+  body.volando #vuelo { display: block; }
+  body.volando #panel { display: none; }
+  .v-cuerpo { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 1rem; }
+  #vuelo h3, #impresion h3 { font-size: 0.8rem; margin: 0.6rem 0 0.2rem; }
+  #vResumen, #impresion table { width: 100%; border-collapse: collapse; }
+  #vResumen td, #impresion td { padding: 0.1rem 0; border-bottom: 1px solid #EDF2F7; vertical-align: top; }
+  #vResumen td:last-child, #impresion td:last-child { text-align: right; font-weight: 600; }
+  table.asc { border-collapse: collapse; }
+  table.asc th, table.asc td { text-align: left; padding: 0 0.9rem 0 0; }
+  #vGrafica svg { width: 100%; display: block; touch-action: none; }
+  #vLectura { min-height: 1.2rem; font-size: 0.74rem; color: #4A5568; }
+  .entradas { list-style: none; color: #9B2C2C; }
+  .bien { color: #276749; font-weight: 600; }
+  #vError { color: #9B2C2C; font-weight: 600; }
+  #impresion { display: none; }
+  @media (max-width: 900px) {
+    body.volando #controles { display: none; }
+    #vuelo { left: 0.4rem; right: 0.4rem; max-height: 62%; }
+    .v-cuerpo { grid-template-columns: 1fr; }
+  }
+  @media print {
+    html, body { height: auto; overflow: visible; background: #fff; }
+    body > * { display: none !important; }
+    body > #impresion { display: block !important; font-size: 10pt; line-height: 1.45; padding: 0 4mm; }
+    #impresion img { width: 100%; max-height: 100mm; object-fit: cover; margin-top: 3mm; }
+    #impresion svg { width: 100%; height: auto; }
+    #impresion h3, #impresion table, #impresion svg { break-inside: avoid; }
+    #impresion table.asc td:last-child { text-align: left; }
+  }
 </style>
 </head>
 <body>
@@ -87,6 +117,10 @@
     <button data-vista="arriba">Desde arriba</button>
   </div>
   <button class="principal" id="btnPlan">✏️ Planear vuelo</button>
+  <button class="principal" id="btnVuelo">📂 Subir vuelo</button>
+  <input type="file" id="archivo" accept=".igc,.gpx" hidden>
+  <p class="nota">Archivo IGC o GPX. Se lee en tu navegador; no se envía a ningún lado.</p>
+  <p class="nota" id="vError"></p>
   <div class="leyenda">
     <div><b>Espacio controlado (clase D) a partir de:</b></div>
     <div><i style="background:#805AD5"></i>El suelo · a 0–10 NM del VOR</div>
@@ -128,6 +162,32 @@
     </div>
   </div>
 </div>
+
+<div id="vuelo" class="caja">
+  <div class="plan-cab">
+    <h2 id="vTitulo">Reporte de vuelo</h2>
+    <span class="acciones">
+      <button id="vImprimir">Imprimir / PDF</button>
+      <button id="vOtro">Otro archivo</button>
+      <button id="vCerrar">Cerrar</button>
+    </span>
+  </div>
+  <p class="nota" id="vDatos"></p>
+  <div class="v-cuerpo">
+    <div>
+      <table id="vResumen"></table>
+    </div>
+    <div>
+      <div id="vGrafica"></div>
+      <div id="vLectura"></div>
+      <h3>Espacio aéreo</h3>
+      <div id="vEspacio"></div>
+      <h3>Mejores ascensos</h3>
+      <div id="vAscensos"></div>
+    </div>
+  </div>
+</div>
+<div id="impresion"></div>
 
 <div id="credito">Mapa © colaboradores de OpenStreetMap · Relieve: Terrain Tiles (AWS) · Espacio aéreo: AIP México ENR 2.1 y 5.1, carta MMGL VAC-2 (SENEAM)</div>
 
@@ -700,6 +760,7 @@ function listarAvisos() {
 }
 
 function planear(si) {
+  if (si) cerrarVuelo();
   planeando = si;
   document.body.classList.toggle('planeando', si);
   $('btnPlan').textContent = si ? '✓ Planeando (cerrar)' : '✏️ Planear vuelo';
@@ -718,6 +779,386 @@ $('cerrarPlan').onclick = () => planear(false);
 $('deshacer').onclick = () => { ruta.pop(); actualizarPlan(); };
 $('borrar').onclick = () => { ruta.length = 0; actualizarPlan(); };
 addEventListener('resize', () => planeando && graficar(todos()));
+
+// ── Vuelo grabado (IGC / GPX): lectura y reporte ─────────────────
+// El archivo se lee en el navegador; no se envía a ningún servidor.
+const gVuelo = new THREE.Group(); mundo.add(gVuelo);
+const bola = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), new THREE.MeshBasicMaterial({ color: 0xF5C518, depthTest: false, transparent: true }));
+bola.visible = false; bola.renderOrder = 11; mundo.add(bola);
+const matVuelo = new LineMaterial({ linewidth: 3.5, vertexColors: true, depthTest: false, transparent: true });
+let vuelo = null;
+
+const ZONA_HORARIA = 'America/Mexico_City';
+const fHora = t => new Date(t).toLocaleTimeString('es-MX', { timeZone: ZONA_HORARIA, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const fFecha = t => new Date(t).toLocaleDateString('es-MX', { timeZone: ZONA_HORARIA, day: 'numeric', month: 'long', year: 'numeric' });
+const fDur = s => s >= 3600 ? `${Math.floor(s / 3600)} h ${String(Math.floor(s / 60) % 60).padStart(2, '0')} min` : `${Math.round(s / 60)} min`;
+const limpio = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const signo = v => (v > 0 ? '+' : '') + v.toFixed(1);
+function kmEntre(a, b) {
+  const r = Math.PI / 180, dy = (b.lat - a.lat) * r, dx = (b.lon - a.lon) * r * Math.cos((a.lat + b.lat) / 2 * r);
+  return Math.hypot(dx, dy) * 6371;
+}
+
+function leerIGC(txt) {
+  const pts = [];
+  let fecha = null, piloto = '', ala = '', dia = 0, antes = -1, m;
+  for (const l of txt.split(/\r?\n/)) {
+    if ((m = l.match(/^HFDTE(?:DATE:)?\s*(\d\d)(\d\d)(\d\d)/))) fecha = Date.UTC(2000 + +m[3], +m[2] - 1, +m[1]);
+    else if (/^H.PLT/.test(l)) piloto = (l.split(':')[1] || '').trim();
+    else if (/^H.GTY/.test(l)) ala = (l.split(':')[1] || '').trim();
+    else if ((m = l.match(/^B(\d\d)(\d\d)(\d\d)(\d\d)(\d{5})([NS])(\d{3})(\d{5})([EW])([AV])(-\d{4}|\d{5})(-\d{4}|\d{5})/))) {
+      const s = +m[1] * 3600 + +m[2] * 60 + +m[3];
+      if (s < antes - 43200) dia++;                 // pasó la medianoche UTC
+      antes = s;
+      pts.push({ t: (fecha || 0) + (dia * 86400 + s) * 1000,
+        lat: (+m[4] + +m[5] / 60000) * (m[6] === 'S' ? -1 : 1), lon: (+m[7] + +m[8] / 60000) * (m[9] === 'W' ? -1 : 1),
+        gps: m[10] === 'A' ? +m[12] : 0, pres: +m[11] });
+    }
+  }
+  const conGPS = pts.filter(p => p.gps !== 0);
+  const usaGPS = conGPS.length > pts.length / 2;
+  const buenos = usaGPS ? conGPS : pts;
+  buenos.forEach(p => p.alt = usaGPS ? p.gps : p.pres);
+  return { pts: buenos, piloto, ala, conFecha: fecha !== null, fuente: usaGPS ? 'GPS' : 'barométrica, sin corregir por presión' };
+}
+
+function leerGPX(txt) {
+  const x = new DOMParser().parseFromString(txt, 'application/xml');
+  const nodos = [...x.getElementsByTagName('trkpt')];
+  const pts = [];
+  for (const n of nodos) {
+    const ele = n.getElementsByTagName('ele')[0], time = n.getElementsByTagName('time')[0];
+    if (!ele || !time) continue;
+    const p = { t: Date.parse(time.textContent), lat: +n.getAttribute('lat'), lon: +n.getAttribute('lon'), alt: +ele.textContent };
+    if ([p.t, p.lat, p.lon, p.alt].every(Number.isFinite)) pts.push(p);
+  }
+  return { pts, piloto: '', ala: '', conFecha: true, fuente: 'del archivo GPX' };
+}
+
+// quita puntos repetidos y saltos imposibles del GPS
+function depurar(pts) {
+  const out = [];
+  let malos = 0;
+  for (const p of pts) {
+    const u = out[out.length - 1];
+    if (u) {
+      const dt = (p.t - u.t) / 1000;
+      if (dt <= 0) continue;
+      if ((kmEntre(u, p) * 1000 / dt > 60 || Math.abs(p.alt - u.alt) / dt > 30) && ++malos < 5) continue;
+    }
+    malos = 0; out.push(p);
+  }
+  return out;
+}
+
+// índices de los puntos situados `seg` segundos antes y después de cada punto
+function ventana(pts, seg) {
+  let a = 0, b = 0;
+  return pts.map((p, i) => {
+    while (p.t - pts[a].t > seg * 1000) a++;
+    while (b < pts.length - 1 && pts[b + 1].t - p.t <= seg * 1000) b++;
+    return [Math.min(a, Math.max(i - 1, 0)), Math.max(b, Math.min(i + 1, pts.length - 1))];
+  });
+}
+
+// recorta el tiempo en tierra: en vuelo = avanza a más de 10 km/h o sube/baja a más de 1 m/s durante 20 s
+function recortar(pts) {
+  const v = ventana(pts, 10);
+  const enAire = v.map(([a, b]) => { const dt = (pts[b].t - pts[a].t) / 1000; return kmEntre(pts[a], pts[b]) / dt * 3600 > 10 || Math.abs(pts[b].alt - pts[a].alt) / dt > 1; });
+  let ini = null, fin = null, desde = null;
+  enAire.forEach((si, i) => {
+    if (!si) { desde = null; return; }
+    if (desde === null) desde = i;
+    if (pts[i].t - pts[desde].t >= 20000) { if (ini === null) ini = desde; fin = i; }
+  });
+  return ini === null ? null : pts.slice(ini, fin + 1);
+}
+
+function lugar(p) {
+  const sitio = [...DESPEGUES, ...ATERRIZAJES, ...AERODROMOS].map(l => ({ n: l.n, d: kmEntre(p, l) })).sort((a, b) => a.d - b.d)[0];
+  if (sitio.d < 0.8) return sitio.n;
+  let mejor = null;
+  for (const [n, lat, lon] of POBLADOS) { const d = kmEntre(p, { lat, lon }); if (!mejor || d < mejor.d) mejor = { n, d }; }
+  return mejor && mejor.d < 30 ? `a ${mejor.d.toFixed(1)} km de ${mejor.n}` : `${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}`;
+}
+
+// mayor recorrido pasando por hasta 3 puntos de giro (sobre una muestra del trazo)
+function distanciaLibre(pts) {
+  const paso = Math.max(1, Math.ceil(pts.length / 800)), q = pts.filter((_, i) => i % paso === 0 || i === pts.length - 1);
+  let antes = q.map(() => 0);
+  for (let tramo = 0; tramo < 4; tramo++) {
+    const ahora = antes.slice();
+    for (let i = 1; i < q.length; i++) for (let j = 0; j < i; j++) { const d = antes[j] + kmEntre(q[j], q[i]); if (d > ahora[i]) ahora[i] = d; }
+    antes = ahora;
+  }
+  return Math.max(...antes);
+}
+
+// tramos donde, según los datos del prototipo, habría entrado a espacio controlado o a una zona
+function revisarEspacio(pts) {
+  const abiertos = new Map(), lista = [];
+  let margen = Infinity, fuera = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    const hay = [];
+    const nm = polarVOR(p.lat, p.lon).d, s = sectorEn(p.lat, p.lon);
+    if (nm <= RADIO_SUELO) hay.push(['Espacio controlado desde el suelo (10 NM del VOR)', 0]);
+    else if (s) {
+      const piso = s.ft * FT;
+      if (p.alt > piso) hay.push([`Arriba del piso de la clase D (${miles(s.ft)} ft · ${miles(piso)} m)`, p.alt - piso]);
+      else margen = Math.min(margen, piso - p.alt);
+    }
+    if (i && nm > RADIO_SUELO && !s) fuera += (p.t - pts[i - 1].t) / 1000;
+    for (const z of window.ZONAS) if (p.alt < z.ft * FT && dentro(p.lat, p.lon, z.poly))
+      hay.push([`Área ${tipoZona(z)} ${z.name}${z.cuando === 'siempre' ? '' : ` (${CUANDO[z.cuando]})`}`, 0]);
+    if (restringidaEn(p.lat, p.lon)) hay.push(['Área restringida del aeropuerto (carta)', 0]);
+    for (const [texto, exceso] of hay) {
+      let a = abiertos.get(texto);
+      if (!a || p.t - a.t1 > 30000) { a = { texto, t0: p.t, t1: p.t, exceso: 0 }; abiertos.set(texto, a); lista.push(a); }
+      a.t1 = p.t; a.exceso = Math.max(a.exceso, exceso);
+    }
+  }
+  return { lista, margen, fuera };
+}
+
+function analizar(datos) {
+  const todo = depurar(datos.pts);
+  if (todo.length < 30) throw new Error('El archivo no tiene suficientes puntos con hora y altitud.');
+  const pts = recortar(todo);
+  if (!pts) throw new Error('No se detectó ningún vuelo en el archivo.');
+  const vz = ventana(pts, 8), vl = ventana(pts, 15);
+  let recorrido = 0, subido = 0, ref = pts[0].alt;
+  pts.forEach((p, i) => {
+    const [a, b] = vz[i], dt = (pts[b].t - pts[a].t) / 1000;
+    p.vario = (pts[b].alt - pts[a].alt) / dt;
+    p.vel = kmEntre(pts[a], pts[b]) / dt * 3600;
+    const [c, d] = vl[i];
+    p.tendencia = (pts[d].alt - pts[c].alt) / ((pts[d].t - pts[c].t) / 1000);
+    if (i) recorrido += kmEntre(pts[i - 1], p);
+    if (p.alt > ref + 10) { subido += p.alt - ref; ref = p.alt; } else if (p.alt < ref - 10) ref = p.alt;
+    const e = aEscena(p.lat, p.lon);
+    p.x = e.x; p.z = e.z;
+    p.enMapa = Math.abs(e.x) < W && Math.abs(e.z) < L;
+    p.suelo = p.enMapa ? alturaM(e.x, e.z) : null;
+  });
+  // ascensos: tramos subiendo, unidos si la pausa dura menos de 30 s, con 100 m de ganancia o más
+  const ascensos = [];
+  let tramo = null;
+  const cerrar = () => { if (tramo) { const g = pts[tramo.b].alt - pts[tramo.a].alt; if (g >= 100) ascensos.push({ t: pts[tramo.a].t, ganancia: g, ritmo: g / ((pts[tramo.b].t - pts[tramo.a].t) / 1000), hasta: pts[tramo.b].alt }); tramo = null; } };
+  pts.forEach((p, i) => {
+    if (p.tendencia <= 0.3) return;
+    if (tramo && p.t - pts[tramo.b].t > 30000) cerrar();
+    if (tramo) tramo.b = i; else tramo = { a: i, b: i };
+  });
+  cerrar();
+
+  const ini = pts[0], fin = pts[pts.length - 1];
+  const mayor = f => pts.reduce((m, p) => f(p) > f(m) ? p : m);
+  const alto = mayor(p => p.alt), lejos = mayor(p => kmEntre(ini, p));
+  const conSuelo = pts.filter(p => p.suelo !== null);
+  const dur = (fin.t - ini.t) / 1000;
+  return {
+    ...datos, pts, ini, fin, dur, recorrido, subido, ascensos, alto,
+    lejos: kmEntre(ini, lejos), directa: kmEntre(ini, fin), libre: distanciaLibre(pts),
+    sube: mayor(p => p.vario).vario, baja: mayor(p => -p.vario).vario, velMax: mayor(p => p.vel).vel, velMedia: recorrido / dur * 3600,
+    agl: conSuelo.length ? Math.max(...conSuelo.map(p => p.alt - p.suelo)) : null,
+    desfase: ini.suelo === null ? null : ini.alt - ini.suelo,
+    fueraMapa: pts.length - conSuelo.length,
+    espacio: revisarEspacio(pts),
+  };
+}
+
+function filasResumen(v) {
+  const f = [
+    ['Despegue', `${fHora(v.ini.t)} · ${lugar(v.ini)}`],
+    ['Aterrizaje', `${fHora(v.fin.t)} · ${lugar(v.fin)}`],
+    ['Duración', fDur(v.dur)],
+    ['Distancia libre (3 puntos de giro)', `${v.libre.toFixed(1)} km`],
+    ['Despegue a aterrizaje, en línea recta', `${v.directa.toFixed(1)} km`],
+    ['Punto más lejano del despegue', `${v.lejos.toFixed(1)} km`],
+    ['Recorrido total', `${v.recorrido.toFixed(1)} km`],
+    ['Altitud máxima', `${miles(v.alto.alt)} m · ${fHora(v.alto.t)}`],
+    ['Ganancia sobre el despegue', `${miles(Math.max(v.alto.alt - v.ini.alt, 0))} m`],
+    ['Máximo sobre el terreno', v.agl === null ? 'sin dato' : `${miles(v.agl)} m`],
+    ['Metros subidos en total', `${miles(v.subido)} m`],
+    ['Ascenso / descenso máximo', `${signo(v.sube)} / ${signo(v.baja)} m/s`],
+    ['Velocidad sobre el suelo, media / máxima', `${Math.round(v.velMedia)} / ${Math.round(v.velMax)} km/h`],
+  ];
+  return f.map(([a, b]) => `<tr><td>${a}</td><td>${limpio(b)}</td></tr>`).join('');
+}
+
+function htmlEspacio(v) {
+  const { lista, margen, fuera } = v.espacio;
+  let h = lista.length
+    ? '<ul class="entradas">' + lista.map(a => `<li>⚠ ${fHora(a.t0)}–${fHora(a.t1)} · ${limpio(a.texto)}${a.exceso ? ` · hasta ${miles(a.exceso)} m arriba` : ''}</li>`).join('') + '</ul>'
+    : `<p class="bien">No se detectan entradas.${Number.isFinite(margen) ? ` Lo más cerca del piso de la clase D: ${miles(margen)} m.` : ''}</p>`;
+  if (fuera >= 60) h += `<p class="nota">${fDur(fuera)} fuera del área terminal de Guadalajara: ahí este prototipo no tiene datos, lo que no significa que sea libre.</p>`;
+  h += '<p class="nota">Comparado con datos NO VIGENTES (AIP 2008–2016). No confirma si las zonas por NOTAM estaban activas ni si había autorización de control.</p>';
+  if (v.desfase !== null && Math.abs(v.desfase) > 60) h += `<p class="nota">La altitud del archivo difiere ${miles(v.desfase)} m del terreno en el despegue: los márgenes pueden estar corridos en esa cantidad.</p>`;
+  if (v.fueraMapa) h += `<p class="nota">Parte del vuelo quedó fuera del mapa: ahí no se dibuja ni se calcula la altura sobre el terreno.</p>`;
+  return h;
+}
+
+function htmlAscensos(v) {
+  if (!v.ascensos.length) return '<p class="nota">No hubo ascensos de 100 m o más.</p>';
+  const mejores = [...v.ascensos].sort((a, b) => b.ganancia - a.ganancia).slice(0, 5).sort((a, b) => a.t - b.t);
+  return '<table class="asc"><tr><th>Hora</th><th>Ganancia</th><th>Promedio</th><th>Hasta</th></tr>' +
+    mejores.map(a => `<tr><td>${fHora(a.t)}</td><td>${miles(a.ganancia)} m</td><td>${signo(a.ritmo)} m/s</td><td>${miles(a.hasta)} m</td></tr>`).join('') + '</table>';
+}
+
+function svgPerfil(v, AN) {
+  const AL = 200, IZ = 40, DE = 10, SU = 8, IN = 18;
+  const paso = Math.max(1, Math.ceil(v.pts.length / 900)), q = v.pts.filter((_, i) => i % paso === 0 || i === v.pts.length - 1);
+  const pisos = q.map(p => { const s = polarVOR(p.lat, p.lon).d > RADIO_SUELO && sectorEn(p.lat, p.lon); return s ? { m: s.ft * FT, color: hex(s.color) } : null; });
+  const ymin = Math.floor((Math.min(...q.map(p => p.suelo ?? p.alt)) - 100) / 500) * 500;
+  const ymax = Math.ceil((Math.max(v.alto.alt, ...pisos.map(p => p ? p.m : 0)) + 200) / 500) * 500;
+  const t0 = v.ini.t, T = v.fin.t - t0;
+  const X = t => IZ + (t - t0) / T * (AN - IZ - DE), Y = m => SU + (ymax - m) / (ymax - ymin) * (AL - SU - IN);
+  let svg = `<svg viewBox="0 0 ${AN} ${AL}" role="img" aria-label="Perfil de altitud del vuelo">`;
+  const esc = ymax - ymin > 2500 ? 1000 : 500;
+  for (let m = ymin; m <= ymax; m += esc) svg += `<line x1="${IZ}" x2="${AN - DE}" y1="${Y(m)}" y2="${Y(m)}" stroke="#E2E8F0"/><text x="${IZ - 4}" y="${Y(m) + 3}" font-size="10" text-anchor="end" fill="#6B7280">${miles(m)}</text>`;
+  svg += `<path d="M${X(t0)},${AL - IN} ${q.map(p => `L${X(p.t).toFixed(1)},${Y(p.suelo ?? ymin).toFixed(1)}`).join(' ')} L${X(v.fin.t)},${AL - IN} Z" fill="#A0AEC0"/>`;
+  for (let i = 0; i < q.length - 1; i++) if (pisos[i] && pisos[i + 1])
+    svg += `<line x1="${X(q[i].t).toFixed(1)}" x2="${X(q[i + 1].t).toFixed(1)}" y1="${Y(pisos[i].m)}" y2="${Y(pisos[i].m)}" stroke="${pisos[i].color}" stroke-width="3"/>`;
+  for (let i = 0; i < q.length - 1; i++) {
+    const a = q[i], b = q[i + 1], arriba = pisos[i] && a.alt > pisos[i].m;
+    svg += `<line x1="${X(a.t).toFixed(1)}" y1="${Y(a.alt).toFixed(1)}" x2="${X(b.t).toFixed(1)}" y2="${Y(b.alt).toFixed(1)}" stroke="${arriba ? '#E53E3E' : '#171923'}" stroke-width="2" stroke-linecap="round"/>`;
+  }
+  for (let i = 0; i <= 4; i++) { const t = t0 + T * i / 4; svg += `<text x="${X(t)}" y="${AL - 4}" font-size="10" fill="#6B7280" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}">${fHora(t)}</text>`; }
+  svg += `<line class="guia" y1="${SU}" y2="${AL - IN}" stroke="#F5C518" stroke-width="2" visibility="hidden"/></svg>`;
+  return { svg, X, AN, IZ, DE };
+}
+
+function graficarVuelo() {
+  const cont = $('vGrafica'), g = svgPerfil(vuelo, Math.max(cont.clientWidth, 300));
+  cont.innerHTML = g.svg;
+  const el = cont.querySelector('svg'), guia = el.querySelector('.guia');
+  const leer = e => {
+    const r = el.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * g.AN;
+    const t = vuelo.ini.t + Math.min(Math.max((px - g.IZ) / (g.AN - g.IZ - g.DE), 0), 1) * (vuelo.fin.t - vuelo.ini.t);
+    const p = vuelo.pts.reduce((m, c) => Math.abs(c.t - t) < Math.abs(m.t - t) ? c : m);
+    guia.setAttribute('x1', g.X(p.t)); guia.setAttribute('x2', g.X(p.t)); guia.setAttribute('visibility', 'visible');
+    bola.position.set(p.x, p.alt / 1000, p.z); bola.visible = p.enMapa;
+    $('vLectura').textContent = `${fHora(p.t)} · ${miles(p.alt)} m${p.suelo === null ? '' : ` (${miles(p.alt - p.suelo)} m sobre el terreno)`} · vario ${signo(p.vario)} m/s · ${Math.round(p.vel)} km/h`;
+  };
+  el.addEventListener('pointermove', leer);
+  el.addEventListener('pointerdown', leer);
+}
+
+function vaciarVuelo() {
+  gVuelo.children.slice().forEach(o => { gVuelo.remove(o); o.geometry?.dispose(); });
+  bola.visible = false;
+}
+
+function dibujarVuelo(v) {
+  vaciarVuelo();
+  const enMapa = v.pts.filter(p => p.enMapa);
+  if (enMapa.length < 2) return;
+  const paso = Math.max(1, Math.ceil(enMapa.length / 3000)), q = enMapa.filter((_, i) => i % paso === 0 || i === enMapa.length - 1);
+  const geo = new LineGeometry();
+  geo.setPositions(q.flatMap(p => [p.x, p.alt / 1000, p.z]));
+  geo.setColors(q.flatMap(p => p.vario > 0.5 ? [0.05, 0.55, 0.15] : p.vario < -2.5 ? [0.85, 0.1, 0.1] : [0.03, 0.03, 0.08]));
+  const l = new Line2(geo, matVuelo); l.renderOrder = 9; gVuelo.add(l);
+  gVuelo.add(linea(q.map(p => new THREE.Vector3(p.x, p.suelo / 1000 + 0.04, p.z)), 0x718096));
+  for (const [texto, p] of [['Despegue', v.ini], ['Aterrizaje', v.fin], [`Máx. ${miles(v.alto.alt)} m`, v.alto]]) {
+    if (!p.enMapa) continue;
+    gVuelo.add(linea([new THREE.Vector3(p.x, p.suelo / 1000, p.z), new THREE.Vector3(p.x, p.alt / 1000, p.z)], 0x171923));
+    const el = document.createElement('div'); el.className = 'etq wp'; el.textContent = texto;
+    const o = new CSS2DObject(el); o.position.set(p.x, p.alt / 1000, p.z); gVuelo.add(o);
+  }
+}
+
+// corre el centro de la imagen al hueco libre entre el aviso, los controles y el reporte
+function desplazar() {
+  const w = innerWidth, h = innerHeight, panel = $('vuelo').getBoundingClientRect();
+  const izq = w > 900 ? $('controles').getBoundingClientRect().right : 0, arriba = $('aviso').offsetHeight;
+  camera.setViewOffset(w, h, w / 2 - (izq + w) / 2, h / 2 - (arriba + panel.top) / 2, w, h);
+  return Math.max((panel.top - arriba) / h, 0.2);        // fracción de la pantalla que queda libre
+}
+
+// acerca o aleja la cámara para que el trazo completo quepa en esa fracción de la pantalla
+function encuadrar(libre) {
+  const q = vuelo.pts.filter(p => p.enMapa);
+  if (q.length < 2) return;
+  const xs = q.map(p => p.x), zs = q.map(p => p.z), alts = q.map(p => p.alt);
+  const centro = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...alts) + Math.max(...alts)) / 2000 * exag, (Math.min(...zs) + Math.max(...zs)) / 2);
+  const ancho = Math.max(Math.max(...xs) - Math.min(...xs), 3), fondo = Math.max(Math.max(...zs) - Math.min(...zs), 3);
+  const t = 2 * Math.tan(camera.fov * Math.PI / 360);
+  const dist = Math.max(fondo / (t * libre), ancho / (t * camera.aspect * 0.75)) * 1.15 + 3;
+  controles.target.copy(centro);
+  camera.position.copy(centro).add(new THREE.Vector3(0.15, 0.75, 0.65).normalize().multiplyScalar(dist));
+  controles.update();
+}
+
+function mostrarReporte() {
+  const v = vuelo;
+  $('vTitulo').textContent = v.conFecha ? `Vuelo del ${fFecha(v.ini.t)}` : 'Vuelo sin fecha';
+  $('vDatos').textContent = [v.piloto, v.ala, v.archivo, `altitud ${v.fuente}`, 'hora de Jalisco'].filter(Boolean).join(' · ');
+  $('vResumen').innerHTML = filasResumen(v);
+  $('vEspacio').innerHTML = htmlEspacio(v);
+  $('vAscensos').innerHTML = htmlAscensos(v);
+  $('vLectura').textContent = 'Negro: tu altitud (rojo: arriba del piso de la clase D). Color: piso de la clase D. Pasa el cursor sobre la gráfica.';
+  graficarVuelo();
+}
+
+function cargarVuelo(texto, nombre) {
+  const msj = $('vError');
+  msj.textContent = '';
+  if (!terreno) { msj.textContent = 'Espera a que cargue el mapa.'; return false; }
+  try {
+    const datos = /\.gpx$/i.test(nombre) || texto.trimStart().startsWith('<') ? leerGPX(texto) : leerIGC(texto);
+    const v = analizar(datos);
+    v.archivo = nombre;
+    if (planeando) planear(false);
+    vuelo = v;
+    document.body.classList.add('volando');
+    gCorte.visible = false;
+    dibujarVuelo(v);
+    mostrarReporte();
+    encuadrar(desplazar());
+    return true;
+  } catch (err) {
+    console.error(err);
+    msj.textContent = err.message;
+    return false;
+  }
+}
+
+function cerrarVuelo() {
+  if (!vuelo) return;
+  vuelo = null;
+  vaciarVuelo();
+  camera.clearViewOffset();
+  document.body.classList.remove('volando');
+  gCorte.visible = true;
+}
+
+// reporte imprimible (o PDF) con una foto del mapa tal como se está viendo
+async function imprimirVuelo() {
+  if (!vuelo) return;
+  // la foto lleva el vuelo centrado; después se regresa a la vista que había
+  const antes = camera.position.clone(), mira = controles.target.clone();
+  camera.clearViewOffset(); encuadrar(0.8);
+  renderer.render(scene, camera);
+  const foto = renderer.domElement.toDataURL('image/jpeg', 0.85);
+  camera.position.copy(antes); controles.target.copy(mira); desplazar(); controles.update();
+  $('impresion').innerHTML = `<h1>Reporte de vuelo</h1><h2>${limpio($('vTitulo').textContent)}</h2><p>${limpio($('vDatos').textContent)}</p>` +
+    `<img alt="Trayectoria del vuelo sobre el mapa" src="${foto}"><h3>Resumen</h3><table>${filasResumen(vuelo)}</table>` +
+    `<h3>Perfil de altitud (m)</h3>${svgPerfil(vuelo, 700).svg}<h3>Mejores ascensos</h3>${htmlAscensos(vuelo)}<h3>Espacio aéreo</h3>${htmlEspacio(vuelo)}` +
+    '<p class="nota">PROTOTIPO de la Asociación de Vuelo Libre de Jalisco. No es un documento oficial. Mapa © colaboradores de OpenStreetMap.</p>';
+  await $('impresion').querySelector('img').decode().catch(() => {});
+  print();
+}
+
+const abrirArchivo = async a => { if (a) cargarVuelo(await a.text(), a.name); };
+$('btnVuelo').onclick = () => $('archivo').click();
+$('vOtro').onclick = () => $('archivo').click();
+$('archivo').onchange = e => { abrirArchivo(e.target.files[0]); e.target.value = ''; };
+$('vCerrar').onclick = () => { cerrarVuelo(); vista('zona'); };
+$('vImprimir').onclick = imprimirVuelo;
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); abrirArchivo(e.dataTransfer.files[0]); });
+addEventListener('resize', () => { if (vuelo) { desplazar(); graficarVuelo(); } });
 
 // ── Controles ────────────────────────────────────────────────────
 const sel = document.getElementById('origen');
@@ -747,7 +1188,7 @@ renderer.domElement.addEventListener('pointerup', e => {
 const matRuta = new LineMaterial({ linewidth: 4, vertexColors: true, depthTest: false, transparent: true });
 function ajustar() {
   const w = innerWidth, h = innerHeight;
-  renderer.setSize(w, h); rotulos.setSize(w, h); matRuta.resolution.set(w, h);
+  renderer.setSize(w, h); rotulos.setSize(w, h); matRuta.resolution.set(w, h); matVuelo.resolution.set(w, h);
   camera.aspect = w / h; camera.updateProjectionMatrix();
 }
 addEventListener('resize', ajustar);
@@ -761,7 +1202,7 @@ try {
   document.getElementById('cargando').remove();
   renderer.setAnimationLoop(() => { controles.update(); renderer.render(scene, camera); rotulos.render(scene, camera); });
   // para pruebas
-  window.proto = { VOLCANES, planear, agregarPunto, ruta, get muestras() { return muestras; }, consultar, aEscena, alturaM, sectorEn, zonaEn, restringidaEn, polarVOR, vista, DESPEGUES, AEROPUERTO, SECTORES };
+  window.proto = { cargarVuelo, get vuelo() { return vuelo; }, VOLCANES, planear, agregarPunto, ruta, get muestras() { return muestras; }, consultar, aEscena, alturaM, sectorEn, zonaEn, restringidaEn, polarVOR, vista, DESPEGUES, AEROPUERTO, SECTORES };
 } catch (err) {
   console.error(err);
   document.getElementById('cargando').textContent = 'No se pudo cargar el relieve. Revisa tu conexión a internet y recarga.';
