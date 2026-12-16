@@ -50,7 +50,7 @@
 <div id="controles" class="caja">
   <h1>Tapalpa – Guadalajara 3D</h1>
   <label><input type="checkbox" id="verSectores" checked> Techos por sector</label>
-  <label><input type="checkbox" id="verZonas" checked> Zonas militares</label>
+  <label><input type="checkbox" id="verZonas" checked> Zonas restringidas</label>
   <label><input type="checkbox" id="verEtiquetas" checked> Nombres</label>
   <div>Relieve ×<span id="exagVal">1.5</span><input type="range" id="exag" min="1" max="3" step="0.1" value="1.5"></div>
   <div class="botones">
@@ -70,7 +70,7 @@
     <div><i style="background:#B8A020"></i>7,700 ft (2,347 m)</div>
     <div><i style="background:#D69E2E"></i>7,500 ft (2,286 m)</div>
     <div><i style="background:#DD6B20"></i>7,000 ft (2,134 m)</div>
-    <div><i style="background:#E53E3E"></i>Zona militar o restringida</div>
+    <div><i style="background:#E53E3E"></i>Zona restringida o prohibida</div>
   </div>
 </div>
 
@@ -407,7 +407,7 @@ function consultar(x, z) {
   const o = DESPEGUES[document.getElementById('origen').value], po = aEscena(o.lat, o.lon);
   const dist = Math.hypot(x - po.x, z - po.z);
   let h = '';
-  if (mmr) h += `<div class="peligro">Zona militar ${mmr.name}: del suelo a ${miles(mmr.ft)} ft (${miles(mmr.ft*FT)} m). No entrar.</div>`;
+  if (mmr) h += `<div class="peligro">${mmr.name.startsWith('MMP') ? 'Área prohibida' : 'Área restringida'} ${mmr.name.replace(' (prohibida)', '')}: del suelo a ${miles(mmr.ft)} ft (${miles(mmr.ft*FT)} m). No entrar.</div>`;
   if (rest) h += `<div class="peligro">Área restringida del aeropuerto (la carta no indica altura). No entrar.</div>`;
   // La carta de 2015 no dibuja la zona de control: aviso propio a menos de 10 NM (radio aproximado)
   const cercaAeropuerto = p.d <= 10;
@@ -446,7 +446,7 @@ function dibujarCorte(a, b) {
   let svg = `<svg viewBox="0 0 ${AN} ${AL}" role="img" aria-label="Corte vertical del terreno y los límites">`;
   const paso = (ymax - ymin) > 2500 ? 1000 : 500;
   for (let v = ymin; v <= ymax; v += paso) svg += `<line x1="${IZ}" x2="${AN-DE}" y1="${Y(v)}" y2="${Y(v)}" stroke="#E2E8F0"/><text x="${IZ-3}" y="${Y(v)+3}" font-size="9" text-anchor="end" fill="#6B7280">${v}</text>`;
-  // zonas militares
+  // áreas restringidas y prohibidas
   for (let i = 0; i < N; i++) if (m[i].mmr) {
     const techoZ = Math.max(Y(m[i].mmr.ft * FT), SU);
     svg += `<rect x="${X(m[i].t)}" y="${techoZ}" width="${X(m[i+1].t)-X(m[i].t)+0.3}" height="${Math.max(AL-IN-techoZ, 0)}" fill="#E53E3E" opacity="0.3"/>`;
@@ -464,7 +464,7 @@ function dibujarCorte(a, b) {
     if (r.techo !== q.techo) svg += `<line x1="${X(r.t)}" y1="${Y(q.techo)}" x2="${X(r.t)}" y2="${Y(r.techo)}" stroke="#4A5568" stroke-dasharray="3 2"/>`;
   }
   svg += `<text x="${IZ}" y="${AL-5}" font-size="9" fill="#6B7280">Despegue</text><text x="${AN-DE}" y="${AL-5}" font-size="9" text-anchor="end" fill="#6B7280">${largo.toFixed(1)} km</text></svg>`;
-  document.getElementById('corte').innerHTML = svg + '<p class="nota">Altitudes en metros sobre el nivel del mar. Línea de color: techo del sector. Rojo: zona militar o restringida.</p>';
+  document.getElementById('corte').innerHTML = svg + '<p class="nota">Altitudes en metros sobre el nivel del mar. Línea de color: techo del sector. Rojo: zona restringida o prohibida.</p>';
 }
 
 // ── Controles ────────────────────────────────────────────────────
